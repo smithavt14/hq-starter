@@ -1,147 +1,101 @@
 # HQ
 
-HQ is a file-based personal memory system for a coding agent, Claude Code, Codex, or anything similar. Point the agent at this repo, answer some questions about yourself, and you get an agent that remembers who you are, what you're working on, and how you like to work, across sessions, without a database, a hosted service, or an app to maintain.
+HQ is a personal memory system for AI agents. Version 2 is a playbook you hand your own agent, and the agent builds you a cloud HQ. A cloud HQ is a Postgres database behind a remote MCP connector, deployed on your own accounts. Every client you use (Claude Code, claude.ai on the web, desktop and phone, other agents and scheduled jobs) reads and writes it through the same tools, so a question you ask on your phone is answered from what you decided on your laptop yesterday.
 
-Under the hood it's markdown and JSON files in a git repo, plus one small script the agent calls to write them.
+This repository holds the playbook, the default spec, a few short examples and the gotchas from building one. Your agent builds every part on accounts you create and own, and you run it.
+
+**Looking for the local, file-based HQ?** That is version 1, a folder of markdown and JSON files in a git repo with a small command-line tool. It still works and is the simpler choice if you only use one agent on one machine. Get it at the [v1.0.0 tag](https://github.com/smithavt14/hq-starter/tree/v1.0.0).
 
 ## Contents
 
-Three ways in, depending on who you are:
+1. [Why a store behind a connector](#why-a-store-behind-a-connector)
+2. [Quick start](#quick-start)
+3. [What it costs](#what-it-costs)
+4. [How it works](#how-it-works)
+5. [What is in this repository](#what-is-in-this-repository)
+6. [Honest caveats](#honest-caveats)
 
-- **"Just set me up."** Go straight to [Quick start](#quick-start). It's one pasted prompt, and it's written so that someone who has never opened a terminal can follow it.
-- **"Convince me first."** Read [What this gets you](#what-this-gets-you), and if you're weighing HQ against something specific (Obsidian, ChatGPT's memory, OpenClaw, Hermes), see [guides/comparisons.md](guides/comparisons.md). The reasoning behind the design is in [How it works](#how-it-works).
-- **"I already set it up."** Head to [After setup](#after-setup) for the first-week guide and the upgrades: apps, proactivity, phone access.
+## Why a store behind a connector
 
-All sections:
+A file-based HQ works well while every session runs on the machine that holds the files. It stops working the moment you use a second client. The claude.ai apps cannot read a folder on your laptop, a scheduled job in the cloud has no checkout, and two sessions writing the same file need a sync step that eventually conflicts. The v1 HQ handled this with git, hooks and discipline, and the discipline is where it broke. An audit found five operating rules being broken at once, each one a sentence in a manual that every session had to remember.
 
-1. [What this gets you](#what-this-gets-you): why bother, in terms of things you can actually ask for
-2. [Quick start](#quick-start): three steps, one pasted prompt
-   - [If you've never used a terminal](#if-youve-never-used-a-terminal): reassurance and a five-term glossary
-3. [What setup creates](#what-setup-creates): the folder you end up with, file by file
-4. [After setup](#after-setup): the guides, from first week to apps, proactivity, and phone access
-5. [How it works](#how-it-works): the three-layer design and why it's files instead of a database
-6. [Honest caveats](#honest-caveats): what this is not
+A store behind a connector changes three things.
 
-## What this gets you
+- **Every client gets the same memory.** The connector is a URL. Claude Code, claude.ai, the phone app and a scheduled routine all sign in to it and call the same tools, so every client reads and writes one copy of the truth.
+- **Rules hold everywhere.** The connector and the database enforce the rules, so a session that never read the manual still cannot add a task without a finish line, delete a fact, or overwrite a page someone else just edited. When a write breaks a rule, the refusal says which rule and how to fix the call.
+- **Every write can be undone.** Each write is recorded with who made it and the full before and after of every row, and `undo_writes` reverses it. That is what makes it safe to let agents write freely.
 
-A regular Claude or ChatGPT conversation starts over every time, and the built-in "memory" features hold a short list of facts that the vendor's system decides to keep. An HQ changes what you can actually ask for:
-
-- **"What's on my plate today?"** answered from your real task list, your calendar, and yesterday's notes, not from you re-explaining your life at the top of every chat.
-- **"What did we decide about the pricing page last month, and why?"** answered from a written decision log, with the reasoning.
-- **"Prep me for my 2pm with Dana."** Calendar entry + who Dana is + where things left off, pulled together without you assembling it.
-- **Drafts in your voice, with context.** An email to a client it already knows, informed by the history of that relationship, not a generic template.
-- **Pick up cold, weeks later.** Open a session after a month away and the agent knows where every project stopped and what the next step was.
-- **It compounds.** Every session leaves the files a little richer, and anything you ask for twice can become a repeatable skill. A chat, by contrast, is worth the same on day 300 as on day 1.
-
-The one-line version: a chatbot is a very good conversation; this is a very good colleague. Chat memory is a feature the vendor runs; this is a system you can read, correct, and take with you.
-
-Comparing it to something specific you already use or have heard of? [guides/comparisons.md](guides/comparisons.md) takes the alternatives one at a time (bare Claude Code, app memory, Obsidian, OpenClaw, Hermes, and more), honestly, including what each does better.
+The cost is that you now run a small web service. The playbook keeps that small, with one database, one serverless app, free tiers to start, and migrations that only run from CI.
 
 ## Quick start
 
-No cloning or downloading required. The whole setup is: open your agent, turn on auto mode, paste one prompt.
+You need an AI coding agent that can run commands and open a browser for sign-ins, such as Claude Code. You will create accounts with a database host (Supabase by default), a serverless host (Vercel by default), GitHub, and Google or GitHub for sign-in. The agent does the rest and tells you when it needs your hands.
 
-1. **Open your agent in your home folder.** Claude Code, Cowork, Codex, or anything else that can read URLs and write files. Setup builds a folder at `~/hq`, so it has to start somewhere it's allowed to write there; an agent opened inside some other project will ask permission for every single file (in Claude Code, typing `/add-dir ~` grants the home folder without restarting). Setup also installs one small command that needs Node 18 or newer, which most machines running Claude Code already have.
-2. **Turn on auto mode first.** The setup creates a few dozen files, and without auto mode you'll be asked to approve every single one. Each prompt looks scarier than it is, and denying them breaks the flow. In Claude Code, press Shift+Tab until the mode line says edits are auto-accepted; in Cowork, choose the "always allow" style option when the first permission prompt appears. You can turn it back off the moment setup is done.
-3. **Paste this** (swap in your fork's URL if you forked):
+1. Open Claude Code (or your agent) in an empty folder where it may create a new project.
+2. Paste this prompt.
 
-   > Set up my HQ: a private, file-based memory system for you and me, in a new folder at ~/hq. The instructions live in the repo at https://github.com/smithavt14/hq-starter. Fetch and read https://raw.githubusercontent.com/smithavt14/hq-starter/main/AGENTS.md and follow it start to finish. When it references other files in the starter repo (templates/... and scripts/...), fetch those from the same repo. Ask me where my context already lives, then interview me for the rest, exactly as the instructions say.
+   > Build me a cloud HQ, a Postgres store behind a remote MCP connector, deployed on my own accounts, that all my AI clients read and write through tools. The playbook is the repo at https://github.com/smithavt14/hq-starter. Fetch and read https://raw.githubusercontent.com/smithavt14/hq-starter/main/AGENTS.md and follow it stage by stage, reading spec/, examples/ and gotchas.md from the same repo as it says. Interview me first, ask me only for what needs my hands or my decision, never ask me to paste a secret into this chat, and run each stage's check before moving on.
 
-4. **Tell it where your life is already written down.** It asks about sources before it asks about you: a Claude or ChatGPT that already has memory of you (it hands you one block of questions to paste there and you paste the answers back), folders and notes on your machine, cloud drives, email. It reads what it can reach, drafts your profile from that, and confirms every section with you, treating it all as drafts, since files go stale and another assistant's memory of you can be wrong.
+3. Answer the interview. It is short and covers your name, what you are working on, which clients you use, whether you want a private journal, and the defaults for hosting and cost.
+4. Create the accounts the agent asks for, at the pages it names, and approve the sign-ins.
+5. When it finishes, it hands you a build log, `BUILD.md`, in your new connector repository. Open a fresh conversation in claude.ai and ask "What is on my plate today?"
 
-5. **Answer the questions that remain.** Only what no source settled gets asked directly: your name, how you like to be talked to, anything off-limits. The typing-your-life-story part is what the sources are for.
+The build runs in stages, each ending in a check the agent runs itself, and the build log lets the agent stop and resume across sessions.
 
-6. It scaffolds the rest: an identity file, a user profile, a project map, a vault seeded from what it read and what you confirmed, and a first commit.
+## What it costs
 
-That's it. No config file to hand-edit first, no accounts to create. The interview is intentionally short. These files are meant to be corrected over time, not gotten right on day one.
+Prices were read from the providers' pages on 2026-12-13. Check them before you rely on them.
 
-(The traditional route still works if you prefer it: clone or download this repo, open the folder in your agent, and say "Read AGENTS.md and set up my HQ.")
-
-**If you're in Cowork.** Cowork sessions run on Anthropic's servers and load the skills you've enabled for your Claude account. Two conveniences an HQ installs, the hook that loads your files at the start of a session and the bundled wrap skill, may not load there: Anthropic's [skills documentation](https://code.claude.com/docs/en/skills) describes cloud sessions started from a cloned repository and doesn't say what a Cowork session does with a folder like `~/hq`, so treat that as unsettled rather than as working. Your HQ still reads and writes fine, because every file in it is plain text: if a session opens without your files in front of it, say "read CLAUDE.md and follow the startup protocol" and it catches up in one turn. Claude Code on your own machine is the smoothest path for setup itself.
-
-### If you've never used a terminal
-
-You don't need to be a developer for any of this, and you never have to touch a raw terminal window: the [Claude Code](https://claude.com/claude-code) desktop app or Cowork counts. Install it, do the steps above, and the agent does every technical step itself: creating folders, writing files, running git. Your job is answering questions about your life, and saying yes or no. If anything ever looks broken, describe what you see in plain words ("it says the push was rejected") and ask the agent to fix it. That is a normal and correct way to operate this system, not a workaround.
-
-Five terms you'll see, so nothing reads as magic:
-
-- **Repo**: a folder whose entire history is tracked. Your HQ is one.
-- **Commit**: a saved snapshot of that folder, with a note about what changed.
-- **Push / pull**: send your snapshots to an online copy / fetch snapshots made elsewhere. This is how your HQ syncs across machines.
-- **Remote**: that online copy, typically a *private* GitHub repository. (No GitHub account? You don't need one to set up; you'll want a free one later for backup and phone access. [guides/your-hq-everywhere.md](guides/your-hq-everywhere.md) explains what GitHub is and walks through the two-minute signup.)
-- **Connector (MCP)**: a plug that lets the agent see one of your apps, like email or calendar. See [guides/connect-your-apps.md](guides/connect-your-apps.md).
-
-## What setup creates
-
-A git repo that looks roughly like this:
-
-```
-CLAUDE.md           : operating manual the agent reads first, every session
-                      (Codex calls it AGENTS.md; whichever your agent doesn't use
-                      is a one-line stub pointing at the other)
-SOUL.md             : the agent's voice and hard limits, living, agent-editable
-USER.md             : who you are, corrected over time, not written once
-MAP.md              : where your project files live, code or otherwise
-vault/              : durable facts about people, projects, companies, areas of life
-memory/             : one file per day, a raw timeline of what happened
-journal/            : the agent's own occasional reflections, where its voice evolves from
-skills/             : reusable recipes for things you ask the agent to do repeatedly
-                      (a session-wrap checkpoint skill is installed from day one)
-scripts/            : the small command the agent captures through, checks the date
-                      with, and rebuilds the vault index with
-hooks/              : two shell scripts your agent runs itself, one that loads your
-                      files at the start of every session, one that reminds it of
-                      your house writing style
-.claude/            : settings.json, naming the folders the agent may read and the
-                      hooks it runs, plus a link that lets it find the wrap skill
-                      by name
-TASKS.md            : what's in flight, and what's been settled
-```
-
-Start a new session cold, weeks later, with no conversation history, and the agent should still know who you are, what you're mid-project on, and how you like to work, because it read the files instead of relying on you to re-explain.
-
-It won't be complete after setup. The vault starts with a handful of real entities, not your whole life pre-loaded. You build it out by using the thing, the same way you'd build out any notes system. Guessing your whole world upfront produces plausible-sounding filler; using it for real produces facts you actually meant to record.
-
-## After setup
-
-Each guide is written in plain language and marked with when to read it:
-
-| Guide | What it covers | When to read it |
+| Part | Free tier | Paid tier, when you need it |
 |---|---|---|
-| [Your first week](guides/first-week.md) | Day-by-day expectations, how to tell it's working, plain-words fixes for everything that commonly looks broken | Right after setup |
-| [Connect your apps](guides/connect-your-apps.md) | Calendar, email, and documents via connectors, and the rule that keeps it safe (seeing is free, acting needs your confirmation) | Within the first week |
-| [Make it proactive](guides/proactive.md) | A daily morning briefing, how to schedule it, its honest limits, and the read-only rule for anything scheduled | After a few days of real use |
-| [Your HQ everywhere](guides/your-hq-everywhere.md) | What GitHub is, the private remote, the pull/push rhythm, what to say when git complains, web and phone access | When you want backup or phone access, or when git first complains |
-| [Comparisons](guides/comparisons.md) | HQ against Obsidian, app memory, OpenClaw, Hermes, bare Claude Code, and the rest | Anytime, especially before committing |
+| Supabase (Postgres, pgvector, embeddings, file storage) | 500 MB database, 1 GB files, 5 GB egress a month. Backups are not included, and a project with no activity for a week is paused | Pro at $25 a month adds 8 GB of disk, 250 GB egress and daily backups kept 7 days |
+| Vercel (the connector) | Hobby is free for personal, non-commercial use. Scheduled jobs run at most once a day | Pro at $20 a month allows schedules down to once a minute |
+| Google or GitHub sign-in | Free | |
+| GitHub (code, CI, the backup export) | Free private repositories, within the monthly Actions minutes | |
+| Embeddings | Supabase's built-in gte-small model runs inside its Edge Functions, covered by the free invocations | |
 
-None of these are required. They're where the "companion" part starts to show.
+A text-only HQ for one person fits the free tiers. File uploads and the wish for host-side backups are what usually push it to a paid database plan. On the free plan the hourly export to a private repository is your backup, and the playbook builds it either way.
 
 ## How it works
 
-Coding agents are already good at one thing: reading and writing files. So instead of bolting on a memory feature (a vector store, a hosted API, a "memory" toggle you have to trust), HQ just uses the agent's native strength. Your memory lives as plain text you can open in any editor, `grep`, diff, and read yourself, which means it inherits everything plain files are already good at:
+```
+ Claude Code     claude.ai (web, desktop, phone)     other agents     scheduled jobs
+      \                     |                            |                /
+       \____________________|____________________________|_______________/
+                                        |
+                          OAuth 2.1 sign-in, one grant each
+                                        |
+                        the connector (MCP over Streamable HTTP)
+                start, reads, writes with refusals, search, undo_writes
+                                        |
+                  Postgres: tables, row-level security, the op log
+                                        |
+                  hourly export to a private git repository (backup)
+```
 
-- **You can read it.** Nothing is stored in a format only the agent can query. Open any file and you see exactly what it "knows" about you.
-- **You own it.** Switch from Claude Code to Codex, or to whatever comes next, and your memory comes with you. No export, no migration.
-- **It's versioned for free.** Every fact ever written has a git history. Bad edit? Roll it back. Want to know when you decided something? `git log` it.
-- **There's nothing to run.** No server, no schema, no auth layer, no bill. It's a folder, and the one script in it runs when the agent calls it and then stops.
+- **Sign-in.** The connector is its own OAuth 2.1 server. A client registers itself, you sign in with Google or GitHub, and only invited addresses get in. Each client gets its own grant with its own scopes (`read`, `write`, and optionally `journal`), and every call is recorded against it.
+- **`start`.** Every conversation begins with `start`, which returns today's date in your time zone, the short rules for calling the tools, your profile, the agent's voice, the last three days of memory and counts of what is due and owed. A client that skips it gets it anyway on its first tool call.
+- **Four kinds of memory.** Entities and facts are what is true about the people, projects and areas in your life. Daily memory is the timeline. Documents hold plans, strategy pages, transcripts and the manual itself, with every version kept. Tasks hold work that waits on you or on time, each with a done line a third party could check.
+- **Writes with rules.** Each record kind has one tool with an `action`. Every rule that can live in the database does (every task has a done line, and content is never deleted). The rest live in the connector. A refusal names the rule and the fix, so the agent corrects its call.
+- **The op log and undo.** A trigger records the before and after of every changed row with the grant and tool that changed it. `undo_writes` reverses whole transactions, newest first, and refuses when a later change would be lost.
+- **Search.** Full-text search and vector search run together and are blended by rank, with the current version of a living page ranked above its drafts.
+- **Skills.** Recurring routines (a session wrap, a morning brief) are skills that do their work through the connector's tools, so they behave the same in every client.
 
-The tradeoff is that it doesn't scale to a team, and it's not trying to. This is a memory system for one person and their agent.
+## What is in this repository
 
-Inside the folder, memory splits into three layers because they answer three different questions and change at three different speeds:
+| Path | For |
+|---|---|
+| [AGENTS.md](AGENTS.md) | The build, in thirteen stages, each with a check. Your agent follows it |
+| [spec/](spec/README.md) | The default spec: data model, tool contract, access, write rules, op log and undo, search, operations. It marks which parts are core and which are optional layers |
+| [examples/](examples/README.md) | Short example files written for this repo: the SQL schema with a check script, one tool handler in TypeScript, a sample `start` answer, a sample session-wrap skill |
+| [gotchas.md](gotchas.md) | What went wrong while building the HQ this repo distills, why, and the rule that came out of each |
 
-1. **A knowledge graph** (`vault/`): durable facts about people, projects, companies, and areas of your life, organized PARA-style. Answers "what's true." Updated when something durable is learned.
-2. **A daily log** (`memory/YYYY-MM-DD.md`): a raw timeline of what happened in each session. Answers "when did this happen." Updated continuously.
-3. **Identity files** (an agent voice/behavior file, a user profile file): answer "how should the agent operate, and who is it operating for." Updated rarely, only when a real pattern shows up.
-
-Retrieval is deliberately grep-first: one index file (`vault/index.md`) pointing to entity folders, then `grep` for specifics. No embeddings, no search infra. At the scale of one person's life, a well-organized set of files beats a search index that can go stale or return confidently wrong results. Wire up real search later if you ever actually need it. The full reasoning is in `vault/resources/memory-architecture.md`, seeded when you set up.
-
-Everything else in the repo (the operating manual, the task list, the skills convention) exists to keep those three layers accurate and cheap to read, session after session, for an agent that starts every session with no memory of the last one.
+The examples are deliberately partial. Your agent builds the connector from the spec, and the examples show the parts that are easiest to get wrong.
 
 ## Honest caveats
 
-- This is a personal tool, not a product. There's no support contract, no roadmap promise, no guarantee it fits how you work.
-- **The lessons here are current as of August 2026.** This repo distills one HQ that runs every day, and it's resynced when that system learns something worth passing on. It drifts between resyncs. Check the commit dates.
-- Setup installs a small command the agent uses to capture facts and check dates, and that needs Node 18 or newer. Node is present wherever Claude Code runs, so most people already have it. On a machine without it, setup says so and writes the by-hand instructions into your operating manual instead; everything still works, with more typing and more room for error.
-- It assumes you're comfortable with your agent reading and writing files on your machine, and with git as your backup and sync mechanism.
-- It's opinionated about structure (PARA folders, a specific fact schema, grep-first retrieval). If you want something looser or stricter, fork it and change the rules in `AGENTS.md`. The whole point is that you own it.
-- Nothing here is private by any mechanism stronger than "it's a folder you control." Don't put anything in it you wouldn't want in a git repo.
+- This is a personal tool, written down for anyone who wants one. It comes as is, without support or a roadmap.
+- **It distills one cloud HQ that has run every day since late November 2026.** The lessons are current as of December 2026, and the platforms move fast. Check the dates on prices, limits and client behaviour.
+- You run a web service on your own accounts. That means watching usage now and then, rotating a secret if one leaks, and upgrading a plan when you outgrow a free tier.
+- Your data sits with the hosts you choose. The connector seals the optional journal so the database never holds its plaintext, and sign-in, row-level security and the hosts' own security protect everything else. Treat the hosts as able to read it.
+- The playbook is opinionated (PARA entities, done lines on tasks, supersede instead of delete, drafts before anything external). Fork it and change the spec if you want something else. The connector enforces whatever rules you write into it.

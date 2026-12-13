@@ -47,7 +47,7 @@ A migration never manages its own transaction (`begin`/`commit` inside the file)
 
 1. **The host's backups.** On a paid database plan, daily backups come with it. Turn on point-in-time recovery if the plan offers it and the budget allows.
 2. **The export.** A scheduled job writes the store to a private git repository as plain files (`vault/`, `memory/`, `tasks.jsonl`, `facts.jsonl`, the manual), one commit per run at one write checkpoint. The journal is exported sealed or not at all.
-3. **Incremental, and cheap when it fails.** Each run reads only what changed since the last export (by row version or a fingerprint per file), and a full read runs at most once a day. A run that fails must not retry a full read on a short schedule; that turns a broken export into gigabytes of egress a day.
+3. **Incremental, and cheap when it fails.** Each run asks `hq.changed_rows(<last change id>)` for every row changed since the last export, re-reads those rows, writes the ones that exist and deletes the files of the ones an undo removed. It then stores the newest change id it handled. A full read runs at most once a day and catches anything the feed missed. A run that fails must not retry a full read on a short schedule; that turns a broken export into gigabytes of egress a day.
 4. **Restore drill.** Before the store becomes the only copy of anything, restore the export into a scratch database (or a scratch folder) and compare it with the live store table by table. Repeat after any change to the export.
 
 The export doubles as the route back to a file-based HQ, and as the input to any future migration.

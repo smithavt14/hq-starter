@@ -46,7 +46,7 @@ After fusing, the pool of 50 is arranged by document status before it is cut to 
 Search and `start` should answer in under a second at the 95th percentile, measured from a client over the network with 50 calls each. The usual cause of a slow search is row-level security evaluated once per row of a large scan. Two fixes, both in the example schema or easy to add:
 
 1. Policies read the grant through functions called inside `(select ...)`, which Postgres evaluates once per statement.
-2. A ranking function that runs as its owner (`security definer`) returns only ids and scores from the indexes, and the tool then loads those rows under row-level security. The ranking cannot leak a row the caller may not see, because the load applies the policies, and the GIN and HNSW indexes do the heavy work without a policy check per candidate.
+2. A ranking function that runs as its owner (`security definer`) returns only ids and scores from the indexes, and the tool then loads those rows under row-level security. The function filters candidates to the caller's spaces (`space_id = any (hq.readable_spaces())`, computed once) before it takes the top 50, so a member's best shared hit is never crowded out by private hits it cannot see. The load applies the policies again, and the GIN and HNSW indexes do the heavy work without a policy check per candidate.
 
 ## Exact match (optional)
 

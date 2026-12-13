@@ -4,11 +4,11 @@ The connector serves one MCP endpoint over Streamable HTTP. This file lists the 
 
 ## Rules for every tool
 
-- **One transaction per call.** A read runs in one read-only transaction (repeatable read when it reads more than one table), so its answer is one consistent snapshot. A write runs in one read-write transaction, so it lands whole or not at all.
+- **One transaction per call.** A read runs in one transaction as `hq_reader` (repeatable read when it reads more than one table), so its answer is one consistent snapshot. The role has no privilege to change content, and the transaction stays writable only so it can insert its own call row. A write runs in one read-write transaction as `hq_writer`, so it lands whole or not at all.
 - **A role per transaction.** The transaction starts with `set local role hq_reader` (or `hq_writer`, or `hq_auth`) and names the grant with a transaction-local setting. The connector's login role holds no privilege of its own. Every setting is transaction-local because a pooler in transaction mode does not keep session settings, and some poolers drop connection-time options without an error.
 - **Row-level security decides what a grant sees.** A tool never filters by owner or member in code as its only guard. The policies do it, and the tests check them (operations.md).
 - **Dates come from the connector.** The connector holds the owner's time zone and computes "today" itself. A client never computes a date, because a date derived from UTC rolls over in the evening and files the day's memory under tomorrow.
-- **A call row for every call.** Each call writes a row to `calls` with the grant, the tool, success, the time it took and a small `detail` (the action, counts). The row never holds the arguments' text or the answer.
+- **A call row for every call.** Each call writes a row to `calls` with the grant, the tool, success, the time it took and a small `detail` (the action, counts). The row never holds the arguments' text or the answer. A read inserts it in its own transaction. A write inserts it in a short transaction after the work, because a refused write rolls back and would take the row with it.
 - **Errors the model can use.** Validation failures and refusals come back as a normal tool result with `isError: true`, so the model reads them and corrects its call. A protocol error is only for a malformed request.
 - **Bounded answers.** Every answer has a bound. Lists page, documents page, and `start` stays well under the size at which clients start truncating or saving results to files (see the note under `start`).
 
@@ -28,7 +28,7 @@ It returns these fields.
 | `grant` | The caller's principal kind and scopes |
 | `manual` | The "Calling HQ's tools" section of `AGENTS.md` in the store: the client-facing rules, short |
 | `soul`, `user` | The opening sections of `SOUL.md` and `USER.md` (voice and hard lines; basics and working style). `get_document` reads the rest |
-| `memory` | The three newest daily memory files dated today or earlier, newest first, in full |
+| `memory` | The three newest daily memory files dated today or earlier, newest first. Each file is cut to its last 6,000 characters, with `truncated` set and the full file one `get_day` away |
 | `memory_tasks` | Every task id those files mention, with its current title and status, so stale mentions are visible |
 | `state` | Counts: overdue, due today, owed to others, waiting, stale, writes today. With `brief: true`, the rows behind each count |
 | `pickup` | One suggestion for how to open the conversation: the single thing that matters most, or an open question. Never a list of counts |

@@ -69,7 +69,7 @@ Progress notes go in the entity, and `task_comments` holds the conversation abou
 
 ## Spaces (optional layer)
 
-Every content row carries a `space_id`. A single-person HQ has one space, `personal`, and never thinks about it. Sharing a project with someone creates a second space, gives that person a membership in it, and assigns the project's entities, facts, documents and tasks to it. A row written later goes to the space of its entity. Row-level security does the rest, so a member's tools see exactly the spaces they belong to. Building the column in from day one means sharing later needs no migration.
+Every content row carries a `space_id`. A single-person HQ has one space, `personal`, and never thinks about it. Sharing a project with someone creates a second space, gives that person a membership in it, and assigns the project's entities, facts, documents and tasks to it. A row written later goes to the space of its entity, and the schema holds tasks and facts to it with a foreign key on the entity's id and space together. Row-level security does the rest, so a member's tools see exactly the spaces they belong to. Building the column in from day one means sharing later needs no migration.
 
 ## Optional record kinds
 

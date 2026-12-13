@@ -94,6 +94,9 @@ async function withRole<T>(
   }
 }
 
+// The dispatcher runs the implicit start (spec/tools.md) before it calls any
+// tool handler, so through the MCP endpoint a fresh conversation's first write
+// gets start and the write. This gate refuses only a call that skipped it.
 async function requireStart(pool: Pool, ctx: CallContext): Promise<void> {
   const { rows } = await withRole(pool, "hq_auth", ctx.grantId, (db) =>
     db.query("select 1 from hq.session_starts where conversation_key = $1 and grant_id = $2", [
@@ -111,14 +114,21 @@ async function requireStart(pool: Pool, ctx: CallContext): Promise<void> {
 }
 
 // Resolves "areas/home", "home" or "the boiler" to one entity, or refuses with
-// up to five candidates. A path or slug must match exactly; a phrase links
-// only when one entity clearly leads.
+// up to five candidates. An exact path wins, then an exact slug (the last part
+// of a path), then an exact title. A phrase links only when one entity clearly
+// leads. Plain equality throughout, so "_" and "%" in a reference match only
+// themselves.
 async function resolveEntity(db: PoolClient, ref: string): Promise<{ id: string; spaceId: string; path: string }> {
-  const exact = await db.query(
-    `select id, space_id, path from hq.entities
-      where path = $1 or path like '%/' || $1 or lower(title) = lower($1)`,
-    [ref],
-  );
+  let exact = await db.query("select id, space_id, path from hq.entities where path = $1", [ref]);
+  if (exact.rows.length === 0) {
+    exact = await db.query(
+      "select id, space_id, path from hq.entities where right(path, length($1) + 1) = '/' || $1",
+      [ref],
+    );
+  }
+  if (exact.rows.length === 0) {
+    exact = await db.query("select id, space_id, path from hq.entities where lower(title) = lower($1)", [ref]);
+  }
   if (exact.rows.length === 1) {
     const e = exact.rows[0];
     return { id: e.id, spaceId: e.space_id, path: e.path };
@@ -155,7 +165,12 @@ const input = {
   entity: z.string().max(200).optional().describe("add: the entity's path, slug or name"),
   section: z.enum(["now", "week", "next", "waiting"]).optional(),
   autonomy: z.enum(["auto", "draft", "owner"]).optional().describe("auto: an agent finishes it; draft: an agent stops before anything external; owner: only the owner"),
-  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  due: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((d) => new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "due must be a real calendar date")
+    .optional()
+    .describe("add: YYYY-MM-DD, a real date"),
   id: z.string().regex(/^t_[0-9a-f]{6}$/).optional().describe("close: the task id"),
   evidence: z.string().max(500).optional().describe("close: what shows the done line holds"),
 };
@@ -181,10 +196,19 @@ export function registerTasksTool(server: McpServer, pool: Pool, contextOf: (ext
       } catch (err) {
         if (err instanceof Refusal) outcome = refused(err);
         else if (isCheckViolation(err)) outcome = refused(fromDatabase(err));
-        else throw err;
+        else {
+          // Anything else still comes back as a tool result the model can read,
+          // and still gets its call row. The write's transaction rolled back.
+          console.error("tasks failed", err instanceof Error ? err.message : err);
+          outcome = {
+            isError: true,
+            content: [{ type: "text", text: "Failed. The store raised an unexpected error and nothing was written. Try once more, then report it." }],
+          };
+        }
       }
-      // The call row is written after the work, in its own statement, and holds
-      // the action and the outcome, never the text the caller sent.
+      // The call row is written after the work, in its own short transaction,
+      // because a refused write rolls back and would take the row with it. It
+      // holds the action and the outcome, never the text the caller sent.
       await withRole(pool, "hq_reader", ctx.grantId, (db) =>
         db.query(
           "insert into hq.calls (grant_id, tool, ok, ms, detail) values ($1, 'tasks', $2, $3, jsonb_build_object('action', $4::text))",

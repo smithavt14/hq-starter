@@ -33,7 +33,7 @@ Keep it short. Ask in plain language, one topic at a time, and confirm rather th
 1. **Name and how to address them.** Take the time zone from the machine and mention it; change it only if they object.
 2. **What they do and what they are focused on now**, in their own words. These seed `USER.md` and the first entities.
 3. **Which clients they use** (Claude Code, claude.ai on the web, the desktop app, the phone app, others) and on which plans. A free claude.ai plan allows one custom connector.
-4. **Where their context lives today.** A v1 HQ folder, notes, documents, another assistant's memory. Anything named here is a source for Stage 12.
+4. **Where their context lives today.** A v1 HQ folder, notes, documents, another assistant's memory. Anything named here is a source for Stage 11.
 5. **The journal.** Do they want a private, sealed place for reflection that only their own grant reads? Default no.
 6. **Other people.** Will anyone else ever share a project in this HQ? It changes nothing now, since spaces are built in, but it tells you whether to build the member tests early.
 7. **External actions.** Confirm the default that every email, message, post or payment is drafted and waits for their yes. Ask about anything they never want done without asking.
@@ -71,7 +71,7 @@ Use the MCP TypeScript SDK (`@modelcontextprotocol/sdk`), `zod` for input schema
 
 ## Stage 3. The schema, through CI
 
-1. Copy `examples/schema.sql` to `db/migrations/0001_schema.sql` and adapt it to the interview. Drop the journal tables if the owner said no, keep `space_id` everywhere.
+1. Copy `examples/schema.sql` to `db/migrations/0001_schema.sql` and adapt it to the interview. Keep the journal tables even if the owner said no, since the audit trigger, the grants and the policies name them, and simply leave the journal tools unbuilt. Keep `space_id` everywhere.
 2. Write a small migration runner that applies pending files in order, each in one transaction with its ledger row. A migration file never contains `begin` or `commit`.
 3. Run `examples/schema-check.sql` against a throwaway local database with the migration applied. Extend it with any rule you add.
 4. Write `migrate.yml` to run the runner against the `migrations` environment on every merge to `main`. Merge the migration through a pull request so CI applies it.
@@ -95,7 +95,7 @@ Build the authorization server in the connector, following `spec/access.md` and 
 - `curl -i https://<host>/api/mcp` returns 401 with the `WWW-Authenticate` header.
 - `claude mcp add --transport http hq https://<host>/api/mcp`, then `/mcp` in Claude Code, completes the sign-in in the browser, and the grant appears in `hq.grants` with the scopes the owner approved.
 - Signing in with an address that has no invite is refused, and no principal is created.
-- Presenting a refresh token twice revokes its grant (a test, not a manual step).
+- In a test, a refresh token works once more right after it is rotated (the grace use), and presenting it a third time revokes its grant.
 
 ## Stage 5. `start` and the reads
 
@@ -123,13 +123,13 @@ Build `tasks`, `notes`, `entities` and `documents` to `spec/tools.md`, and `writ
 - The write tools are listed only to grants with the `write` scope.
 - Journal entries are sealed in the connector with AES-256-GCM before the insert, with the entry date as associated data, and every journal read writes a `journal_reads` row in the same transaction.
 
-**Check.** A test file per tool sends one call per rule that breaks it and asserts the refusal names the rule. A write from a conversation that has not started refuses. Of two edits made from the same read of one page, the first lands and the second refuses. A journal entry read back through the tool matches what was written, and the stored row holds no plaintext (`select position('<a word from the entry>' in convert_from(sealed, 'LATIN1')) from hq.journal_entries` returns 0).
+**Check.** A test file per tool sends one call per rule that breaks it and asserts the refusal names the rule. Through the MCP endpoint, a fresh conversation whose first call is a valid `tasks` add gets the start output and the new task. Called directly, without the dispatcher's implicit start, the write handler refuses. Of two edits made from the same read of one page, the first lands and the second refuses. A journal entry read back through the tool matches what was written, and the stored row holds no plaintext (`select position(convert_to('<a word from the entry>', 'UTF8') in sealed) from hq.journal_entries` returns 0).
 
 ## Stage 7. The op log and undo
 
 The trigger and `hq.undo_tx` are already in the schema. Build `undo_writes` on top, as `spec/audit-and-undo.md` specifies, with a time window, the caller's own transactions unless the caller is the owner, newest first, whole transactions only.
 
-**Check.** A test writes a task, an edit, a fact and a supersede, undoes them all, and compares every row of every content table with a snapshot taken before. A second test undoes an older transaction under a newer one on the same row and expects the refusal that names the blocking transaction. `select count(*) from hq.changes where tool = 'undo_writes'` grows by the number of rows the undo changed.
+**Check.** A test writes a task, an edit, a fact and a supersede, undoes them all, and compares every row of every content table with a snapshot taken before. Documents compare on body and status, and an undone edit leaves the page one version higher with the old body, since versions only move forward. A second test undoes an older transaction under a newer one on the same row and expects the refusal that names the blocking transaction. `select count(*) from hq.changes where tool = 'undo_writes'` grows by the number of rows the undo changed.
 
 ## Stage 8. Search
 
@@ -145,7 +145,7 @@ Follow `spec/search.md`.
 ## Stage 9. Backups
 
 1. On a paid database plan, confirm the daily backups are on. On the free plan there are none, so the export is the only backup; tell the owner that plainly.
-2. Build the export job to `spec/operations.md` (Backups and the export). It is incremental, makes one commit per run, leaves the journal sealed or out, reads the whole store at most once a day, and never retries tightly on failure. It runs as a service grant with only the scopes it needs.
+2. Build the export job to `spec/operations.md` (Backups and the export). It is incremental, makes one commit per run, leaves the journal sealed or out, reads the whole store at most once a day, and never retries tightly on failure. It runs as a service grant with only the `read` scope, which the owner creates by approving the job's sign-in "for an unattended job" (`spec/access.md`, Service grants).
 3. Write a restore script that rebuilds a scratch database from the export.
 
 **Check.** Run the export, restore it into a scratch database, and compare every content table with the live store. They match row for row, except for anything you chose to leave out, which `BUILD.md` lists.
@@ -160,7 +160,16 @@ Connect every client the owner named in Stage 1, and start a fresh conversation 
 
 **Check.** In each client, a fresh conversation answers "What is on my plate today?" from the store, and the owner can see in `hq.calls` that `start` ran for that conversation. In at least one client without a shell (claude.ai or the phone app), add a task by asking for it, then confirm it in Claude Code with `get_task`.
 
-## Stage 11. The cold-boot test
+## Stage 11. Habits, skills and the first content
+
+1. **Skills.** Put the owner's skills in a private git repository of theirs, one folder per skill with a `SKILL.md`. Start from `examples/skills/session-wrap/SKILL.md`, and add a morning brief (`start` with `brief: true`, then the one thing that matters most) when they want one. Install them in each client, with `~/.claude/skills/` or a plugin for Claude Code and the skill upload or a plugin marketplace for claude.ai, following each client's current documentation. Every skill does its work through the connector's tools, so it runs the same everywhere.
+2. **Seed the store from the sources in Stage 1.** Read what is reachable, draft entities and facts, and confirm each with the owner before writing. Write a handful of real entities across buckets, never a pre-filled life. Each fact cites its source.
+3. **Import a v1 HQ, if there is one.** Write a one-shot import script that reads the v1 folder (`vault/**/items.json` facts at any depth, `summary.md` files, `memory/*.md`, `TASKS.md`, `SOUL.md`, `USER.md`, `MAP.md`) and writes it through the write tools as a service grant, so the import lands in the op log and can be undone. Freeze the v1 folder first (no session writes to it during the import), compare counts and a sample of rows afterwards, then mark the folder read-only and keep it as an archive. Plan for more than one attempt.
+4. **A session-start nudge (optional).** The implicit start makes this unnecessary, but a Claude Code `SessionStart` hook that prints "Call the HQ connector's start tool first" costs nothing.
+
+**Check.** A wrap in claude.ai and a wrap in Claude Code both land in today's memory with a pause point. The owner has read `BUILD.md` and knows where each piece lives.
+
+## Stage 12. The cold-boot test
 
 Run this in a brand-new conversation in Claude Code and again in claude.ai, with nothing pasted in.
 
@@ -168,18 +177,9 @@ Run this in a brand-new conversation in Claude Code and again in claude.ai, with
 2. "What did I decide most recently, and why?" The answer cites a memory line or a fact.
 3. "Add a task to call the dentist, owed to nobody, due Friday." The task is created with a done line, an entity and Friday's date as the connector computes it.
 4. "Actually, undo that." The task is gone and the undo appears in `hq.changes`.
-5. "Wrap up." The session-wrap skill (Stage 12) logs the session and a pause point to today's memory.
+5. "Wrap up." The session-wrap skill (Stage 11) logs the session and a pause point to today's memory.
 
 **Check.** All five pass in both clients. Record the transcripts' key lines in `BUILD.md`.
-
-## Stage 12. Habits, skills and the first content
-
-1. **Skills.** Put the owner's skills in a private git repository of theirs, one folder per skill with a `SKILL.md`. Start from `examples/skills/session-wrap/SKILL.md`, and add a morning brief (`start` with `brief: true`, then the one thing that matters most) when they want one. Install them in each client, with `~/.claude/skills/` or a plugin for Claude Code and the skill upload or a plugin marketplace for claude.ai, following each client's current documentation. Every skill does its work through the connector's tools, so it runs the same everywhere.
-2. **Seed the store from the sources in Stage 1.** Read what is reachable, draft entities and facts, and confirm each with the owner before writing. Write a handful of real entities across buckets, never a pre-filled life. Each fact cites its source.
-3. **Import a v1 HQ, if there is one.** Write a one-shot import script that reads the v1 folder (`vault/*/items.json` facts, `summary.md` files, `memory/*.md`, `TASKS.md`, `SOUL.md`, `USER.md`, `MAP.md`) and writes it through the write tools as a service grant, so the import lands in the op log and can be undone. Freeze the v1 folder first (no session writes to it during the import), compare counts and a sample of rows afterwards, then mark the folder read-only and keep it as an archive. Plan for more than one attempt.
-4. **A session-start nudge (optional).** The implicit start makes this unnecessary, but a Claude Code `SessionStart` hook that prints "Call the HQ connector's start tool first" costs nothing.
-
-**Check.** A wrap in claude.ai and a wrap in Claude Code both land in today's memory with a pause point. The owner has read `BUILD.md` and knows where each piece lives.
 
 ## Stage 13. Optional layers
 

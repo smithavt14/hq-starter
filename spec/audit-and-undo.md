@@ -28,8 +28,9 @@ The journal's audit rows hold sealed bytes, never plaintext, since the trigger s
 `undo_writes` reverses the caller's write transactions in a time window, newest first, whole transactions only. For each transaction it calls `hq.undo_tx`, which follows these rules.
 
 - It refuses when the transaction was already undone.
-- It refuses when a later transaction changed any of the same rows, and names that transaction, so the caller undoes the later one first or leaves both.
+- It locks every row the transaction touched, then refuses when a later transaction changed any of them, and names that transaction, so the caller undoes the later one first or leaves both. A later transaction that was itself undone, and the undo that reversed it, no longer block. The lock comes first so that a write still in flight on one of the rows commits and is seen.
 - It refuses when the caller is neither the transaction's principal nor the owner.
+- It refuses when the caller's grant could not make the reversing change itself today, such as a row in a space it can no longer write, or a journal entry on a grant without the `journal` scope.
 - It reverses each change in reverse order, deleting an insert, putting back an update's columns and re-inserting a delete.
 - It moves a document forward one version carrying the old body, so every version number stays unique and the version history stays complete.
 - It runs inside its own write transaction, so the undo itself lands in `changes` and can be undone.

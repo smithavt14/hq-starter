@@ -140,7 +140,10 @@ create table hq.entities (
   updated_at  timestamptz not null default now(),
   tsv         tsvector generated always as (
                 setweight(to_tsvector('english', title), 'A') ||
-                setweight(to_tsvector('english', summary), 'B')) stored
+                setweight(to_tsvector('english', summary), 'B')) stored,
+  -- Tasks and facts reference (id, space_id), so a record always sits in the
+  -- same space as its entity and a member never sees a task whose entity is hidden.
+  unique (id, space_id)
 );
 create index entities_tsv on hq.entities using gin (tsv);
 
@@ -149,7 +152,7 @@ create index entities_tsv on hq.entities using gin (tsv);
 create table hq.facts (
   id             text primary key default ('f_' || substr(md5(gen_random_uuid()::text), 1, 8)),
   space_id       uuid not null references hq.spaces(id),
-  entity_id      uuid not null references hq.entities(id),
+  entity_id      uuid not null,
   text           text not null check (length(btrim(text)) > 0),
   category       text not null check (category in
                    ('context', 'decision', 'status', 'milestone', 'lesson', 'preference', 'relationship', 'technical')),
@@ -158,6 +161,7 @@ create table hq.facts (
   superseded_by  text references hq.facts(id),
   created_at     timestamptz not null default now(),
   check ((status = 'superseded') = (superseded_by is not null)),
+  foreign key (entity_id, space_id) references hq.entities (id, space_id),
   tsv            tsvector generated always as (to_tsvector('english', text)) stored
 );
 create index facts_entity on hq.facts (entity_id) where status = 'active';
@@ -210,6 +214,10 @@ create function hq.document_version() returns trigger
 begin
   if tg_op = 'UPDATE' then
     if new.body is not distinct from old.body and new.status is not distinct from old.status then
+      if new.version <> old.version then
+        raise exception 'document % stays at version % when its body and status are unchanged (rule: versions move forward by one)',
+          old.path, old.version using errcode = 'check_violation';
+      end if;
       return new;
     end if;
     if new.version <> old.version + 1 then
@@ -240,7 +248,7 @@ create trigger documents_keep_version after insert or update on hq.documents
 create table hq.tasks (
   id          text primary key default ('t_' || substr(md5(gen_random_uuid()::text), 1, 6)),
   space_id    uuid not null references hq.spaces(id),
-  entity_id   uuid not null references hq.entities(id),
+  entity_id   uuid not null,
   title       text not null check (length(btrim(title)) > 0),
   done_line   text not null check (length(btrim(done_line)) > 0),
   status      text not null default 'open' check (status in ('open', 'parked', 'done', 'dropped')),
@@ -255,7 +263,8 @@ create table hq.tasks (
   updated_at  timestamptz not null default now(),
   closed_at   timestamptz,
   check ((status in ('done', 'dropped')) = (closed_at is not null)),
-  check (status <> 'done' or length(btrim(coalesce(evidence, ''))) > 0)
+  check (status <> 'done' or length(btrim(coalesce(evidence, ''))) > 0),
+  foreign key (entity_id, space_id) references hq.entities (id, space_id)
 );
 create index tasks_open on hq.tasks (section, due) where status = 'open';
 
@@ -300,7 +309,9 @@ create table hq.journal_entries (
 create table hq.journal_reads (
   id        bigint generated always as identity primary key,
   grant_id  uuid not null references hq.grants(id),
-  entry_id  uuid not null references hq.journal_entries(id),
+  -- No foreign key to journal_entries, so undoing an entry's creation keeps
+  -- the record that someone read it.
+  entry_id  uuid not null,
   at        timestamptz not null default now()
 );
 
@@ -461,10 +472,12 @@ end $$;
 -- ================================================================ undo
 
 -- Reverses one write transaction, newest change first. It refuses when a later
--- transaction changed any of the same rows (undo that one first), when the
--- transaction was already undone, and when the caller is neither the grant's
--- principal nor the owner. The undo is itself a write: call hq.begin_write
--- first, so the reversal lands in hq.changes like any other change.
+-- transaction that still stands changed any of the same rows (undo that one
+-- first), when the transaction was already undone, when the caller is neither
+-- the grant's principal nor the owner, and when the caller's grant could not
+-- make the reversing change itself today (a space it cannot write, or the
+-- journal without the journal scope). The undo is itself a write. Call
+-- hq.begin_write first, so the reversal lands in hq.changes like any other change.
 create function hq.undo_tx(target bigint) returns integer
   language plpgsql security definer set search_path = pg_catalog, hq as $$
 declare
@@ -473,6 +486,7 @@ declare
   blocker  record;
   c        hq.changes;
   cols     text;
+  sp       text;
   n        integer := 0;
 begin
   select * into me from hq.ctx(hq.tx_grant());
@@ -491,11 +505,41 @@ begin
   if exists (select 1 from hq.undone where tx_id = target) then
     raise exception 'transaction % was already undone', target;
   end if;
+
+  -- The caller's grant must be able to make each reversing change itself.
+  for c in select * from hq.changes where tx_id = target loop
+    if c.table_name = 'journal_entries' then
+      if not hq.can_write_journal() then
+        raise exception 'undoing transaction % changes the journal, which this grant cannot write', target
+          using errcode = 'insufficient_privilege';
+      end if;
+    else
+      sp := coalesce(c.after ->> 'space_id', c.before ->> 'space_id');
+      if c.table_name = 'task_comments' then
+        select t.space_id::text into sp from hq.tasks t where t.id = coalesce(c.after, c.before) ->> 'task_id';
+      end if;
+      if sp is null or not (sp::uuid = any (hq.writable_spaces())) then
+        raise exception 'undoing transaction % changes %/% in a space this grant cannot write', target, c.table_name, c.row_id
+          using errcode = 'insufficient_privilege';
+      end if;
+    end if;
+  end loop;
+
+  -- Lock every row the transaction touched before looking for later changes,
+  -- so a write still in flight on one of them commits first and is seen below.
+  for c in select distinct on (table_name, row_id) * from hq.changes where tx_id = target loop
+    execute format('select 1 from hq.%I where id::text = $1 for update', c.table_name) using c.row_id;
+  end loop;
+
+  -- A later transaction blocks the undo unless it was itself undone. The
+  -- undo of a later transaction does not block either, since together they
+  -- left the row as the target transaction wrote it.
   select l.tx_id, l.table_name, l.row_id into blocker
     from hq.changes c0 join hq.changes l
       on l.table_name = c0.table_name and l.row_id = c0.row_id and l.id > c0.id and l.tx_id <> target
    where c0.tx_id = target
      and l.tx_id <> txid_current()
+     and not exists (select 1 from hq.undone u where u.tx_id = l.tx_id or u.undone_by_tx = l.tx_id)
    order by l.id limit 1;
   if found then
     raise exception 'transaction % changed %/% later; undo it first (rule: undo reverses whole transactions, newest first)',
@@ -533,6 +577,19 @@ begin
   insert into hq.undone (tx_id, undone_by_tx) values (target, txid_current());
   return n;
 end $$;
+
+-- Every row changed since a point in the op log, for an incremental export.
+-- The export re-reads each row named here, writes the ones that exist and
+-- drops the ones an undo removed. Owner and service grants only, and it
+-- returns table names and ids, never contents. The journal is left out.
+create function hq.changed_rows(after_change bigint)
+  returns table (change_id bigint, table_name text, row_id text, op text)
+  language sql stable security definer set search_path = pg_catalog, hq as $$
+    select c.id, c.table_name, c.row_id, c.op from hq.changes c
+     where c.id > after_change and c.table_name <> 'journal_entries'
+       and exists (select 1 from hq.ctx(hq.grant_id()) x where x.kind in ('owner', 'service') and 'read' = any(x.scopes))
+     order by c.id
+  $$;
 
 -- ================================================================ privileges and policies
 
@@ -631,3 +688,4 @@ grant execute on function hq.grant_id(), hq.tx_grant(), hq.readable_spaces(), hq
   hq.is_owner(), hq.can_read_journal(), hq.can_write_journal() to hq_reader, hq_writer;
 grant execute on function hq.ctx(uuid) to hq_reader, hq_writer, hq_auth;
 grant execute on function hq.begin_write(uuid, text), hq.undo_tx(bigint) to hq_writer;
+grant execute on function hq.changed_rows(bigint) to hq_reader;

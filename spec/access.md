@@ -57,7 +57,7 @@ Test isolation with code, not by reading policies. operations.md asks for a suit
 
 ## Service grants
 
-A scheduled job (the export, a nightly routine, a dispatch poller) signs in once with its own grant, through the same flow, approved by the owner. A job grant carries only the scopes its job needs, its token lives in the job host's secret store, and its calls are attributed to it in `calls` and `changes`. Never reuse a job's credential for anything else, and never give an agent session a job's credential to "just check something".
+A scheduled job (the export, a nightly routine, a dispatch poller) has its own principal of kind `service` and its own grant. It cannot sign in with an identity provider, so the owner creates it. The owner signs in through the normal flow from the job's client, and the approval page offers "for an unattended job" with a name for the job. Choosing it creates the service principal and attaches the grant to it, so the job's calls never run as the owner. A job grant carries only the scopes its job needs, its token lives in the job host's secret store, and its calls are attributed to it in `calls` and `changes`. Never reuse a job's credential for anything else, and never give an agent session a job's credential to "just check something".
 
 ## Secrets
 

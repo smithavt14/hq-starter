@@ -9,7 +9,7 @@ Every write passes these rules. Each one is enforced as low down as it will go, 
 | A task has a title, a done line and an entity | Schema (`not null`, `check`), connector | add is missing done |
 | A task closes only with evidence | Schema (`check`), connector | close needs evidence |
 | Content is never deleted | Privileges (no `delete` grant on content) | status ends at done or dropped; facts are superseded |
-| A fact changes by supersede | Privileges, schema (`superseded_by`) | use notes action supersede |
+| A fact changes by supersede | Schema (a trigger refuses any change to a fact's sentence, category, source or entity) | use notes action supersede |
 | An entity reference resolves to exactly one entity | Connector | the five closest entities |
 | One current page per topic, and only the undated file | Schema (partial unique index, `check`) | a current page for this topic exists |
 | A document edit names the version it read | Connector, trigger | the page moved since you read it |

@@ -168,7 +168,10 @@ const input = {
   due: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .refine((d) => new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "due must be a real calendar date")
+    .refine((d) => {
+      const t = new Date(`${d}T00:00:00Z`);
+      return !Number.isNaN(t.getTime()) && t.toISOString().startsWith(d);
+    }, "due must be a real calendar date")
     .optional()
     .describe("add: YYYY-MM-DD, a real date"),
   id: z.string().regex(/^t_[0-9a-f]{6}$/).optional().describe("close: the task id"),

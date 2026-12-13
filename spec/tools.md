@@ -29,7 +29,7 @@ It returns these fields.
 | `manual` | The "Calling HQ's tools" section of `AGENTS.md` in the store: the client-facing rules, short |
 | `soul`, `user` | The opening sections of `SOUL.md` and `USER.md` (voice and hard lines; basics and working style). `get_document` reads the rest |
 | `memory` | The three newest daily memory files dated today or earlier, newest first. Each file is cut to its last 6,000 characters, with `truncated` set and the full file one `get_day` away |
-| `memory_tasks` | Every task id those files mention, with its current title and status, so stale mentions are visible |
+| `memory_tasks` | The task ids those files mention, newest mention first, with each task's current status and its title cut to 120 characters, so stale mentions are visible. At most 50, with `more` counting the rest |
 | `state` | Counts: overdue, due today, owed to others, waiting, stale, writes today. With `brief: true`, the rows behind each count |
 | `pickup` | One suggestion for how to open the conversation: the single thing that matters most, or an open question. Never a list of counts |
 

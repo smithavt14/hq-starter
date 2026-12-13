@@ -197,7 +197,7 @@ commit;
 
 do $$
 begin
-  if (select body || ':' || version from hq.documents where path = 'vault/areas/home/plan.md') <> 'v1:3' then
+  if (select body || ':' || version from hq.documents where path = 'vault/areas/home/plan.md') is distinct from 'v1:3' then
     raise exception 'FAIL: the undone document is not v1 at version 3';
   end if;
   if (select count(*) from hq.document_versions) <> 3 then
@@ -206,7 +206,7 @@ begin
   if (select count(*) from hq.changes where tool = 'undo_writes' and table_name = 'documents') <> 1 then
     raise exception 'FAIL: the undo was not itself audited';
   end if;
-  if (select format('%s/%s/%s', section, coalesce(note, '-'), coalesce(due::text, '-')) from hq.tasks where id = 't_aaaaaa') <> 'next/-/-' then
+  if (select format('%s/%s/%s', section, coalesce(note, '-'), coalesce(due::text, '-')) from hq.tasks where id = 't_aaaaaa') is distinct from 'next/-/-' then
     raise exception 'FAIL: undoing two edits newest first did not restore the task';
   end if;
 end $$;
@@ -245,13 +245,114 @@ do $$
 begin
   set local role hq_reader;
   perform set_config('hq.grant_id', '00000000-0000-0000-0000-0000000000a1', true);
-  if not exists (select 1 from hq.changed_rows(0) where table_name = 'tasks' and row_id = 't_aaaaaa') then
+  if not exists (select 1 from hq.changed_rows(0, hq.export_upto()) r where r.table_name = 'tasks' and r.row_id = 't_aaaaaa') then
     raise exception 'FAIL: the export feed missed a changed task';
   end if;
   perform set_config('hq.grant_id', '00000000-0000-0000-0000-0000000000b1', true);
-  if exists (select 1 from hq.changed_rows(0)) then
+  if exists (select 1 from hq.changed_rows(0, hq.export_upto())) then
     raise exception 'FAIL: a member read the export feed';
   end if;
+end $$;
+
+-- 8. A restored edit blocks again: note to A, then to B, undo B, undo that
+-- undo (B is live again), and undoing A must refuse.
+create function pg_temp.w(tool text, q text) returns void language plpgsql as $f$
+begin
+  set local role hq_writer;
+  perform hq.begin_write('00000000-0000-0000-0000-0000000000a1', tool);
+  execute q;
+end $f$;
+create function pg_temp.u(grant_id uuid, target bigint) returns void language plpgsql as $f$
+begin
+  set local role hq_writer;
+  perform hq.begin_write(grant_id, 'undo_writes');
+  perform hq.undo_tx(target);
+end $f$;
+begin; select pg_temp.w('tasks', $q$update hq.tasks set note = 'A' where id = 't_aaaaaa'$q$); commit;
+begin; select pg_temp.w('tasks', $q$update hq.tasks set note = 'B' where id = 't_aaaaaa'$q$); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select tx_id from hq.changes where after->>'note' = 'B' and tool = 'tasks')); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select undone_by_tx from hq.undone
+  where tx_id = (select tx_id from hq.changes where after->>'note' = 'B' and tool = 'tasks'))); commit;
+do $$
+begin
+  if (select note from hq.tasks where id = 't_aaaaaa') is distinct from 'B' then
+    raise exception 'FAIL: undoing an undo did not bring the edit back';
+  end if;
+  begin
+    perform pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select tx_id from hq.changes where after->>'note' = 'A' and tool = 'tasks'));
+    raise exception 'FAIL: an undo went through under a restored later edit';
+  exception when raise_exception then
+    if sqlerrm not like 'transaction % changed tasks/t_aaaaaa later%' then raise; end if;
+  end;
+end $$;
+
+-- 9. Facts are superseded, never edited in place.
+begin;
+select pg_temp.w('notes', $q$insert into hq.facts (id, space_id, entity_id, text, category, source)
+  select 'f_00000001', space_id, id, 'The boiler is a 2019 combi.', 'context', 'memory/2026-12-01.md' from hq.entities where path = 'areas/home'$q$);
+commit;
+do $$
+begin
+  begin
+    perform pg_temp.w('notes', $q$update hq.facts set text = 'The boiler is a 2015 combi.' where id = 'f_00000001'$q$);
+    raise exception 'FAIL: a fact was edited in place';
+  exception when check_violation then null;
+  end;
+end $$;
+
+-- 10. Documents: an update that leaves body and status alone undoes at the
+-- same version, and undoing a creation keeps the history for the way back.
+begin; select pg_temp.w('documents', $q$update hq.documents set doc_date = date '2026-12-02' where path = 'vault/areas/home/plan.md'$q$); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select tx_id from hq.changes where after->>'doc_date' = '2026-12-02')); commit;
+begin;
+select pg_temp.w('documents', $q$insert into hq.documents (space_id, path, kind, body, status, sha256)
+  select id, 'vault/areas/home/notes.md', 'vault', 'n1', 'current', 'a' from hq.spaces where slug = 'personal'$q$);
+commit;
+begin; select pg_temp.w('documents', $q$update hq.documents set body = 'n2', version = 2, sha256 = 'b' where path = 'vault/areas/home/notes.md'$q$); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select tx_id from hq.changes where after->>'body' = 'n2')); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select tx_id from hq.changes where after->>'body' = 'n1' and op = 'INSERT')); commit;
+begin; select pg_temp.u('00000000-0000-0000-0000-0000000000a1', (select undone_by_tx from hq.undone
+  where tx_id = (select tx_id from hq.changes where after->>'body' = 'n1' and op = 'INSERT'))); commit;
+do $$
+begin
+  if (select version from hq.documents where path = 'vault/areas/home/plan.md') is distinct from 3 then
+    raise exception 'FAIL: a metadata-only undo moved the document version';
+  end if;
+  if (select body || ':' || version from hq.documents where path = 'vault/areas/home/notes.md') is distinct from 'n1:3' then
+    raise exception 'FAIL: the restored document is not n1 at version 3';
+  end if;
+  if (select count(*) from hq.document_versions v join hq.documents d on d.id = v.document_id
+       where d.path = 'vault/areas/home/notes.md') <> 3 then
+    raise exception 'FAIL: undoing a creation lost the version history';
+  end if;
+end $$;
+
+-- 11. An undo cannot reach back into a space the caller has left. The member
+-- moves a page from the shared space to a second one, loses the first, and
+-- the undo of the move refuses.
+insert into hq.spaces (id, slug, name) values ('00000000-0000-0000-0000-0000000000c2', 'second-project', 'Second project');
+insert into hq.memberships (space_id, principal_id, role) values
+  ('00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-00000000000b', 'writer');
+create function pg_temp.m(tool text, q text) returns void language plpgsql as $f$
+begin
+  set local role hq_writer;
+  perform hq.begin_write('00000000-0000-0000-0000-0000000000b1', tool);
+  execute q;
+end $f$;
+begin;
+select pg_temp.m('documents', $q$insert into hq.documents (space_id, path, kind, body, status, sha256)
+  values ('00000000-0000-0000-0000-0000000000c1', 'vault/projects/shared/brief.md', 'vault', 's1', 'current', 's')$q$);
+commit;
+begin; select pg_temp.m('documents', $q$update hq.documents set space_id = '00000000-0000-0000-0000-0000000000c2' where path = 'vault/projects/shared/brief.md'$q$); commit;
+delete from hq.memberships where space_id = '00000000-0000-0000-0000-0000000000c1';
+do $$
+begin
+  begin
+    perform pg_temp.u('00000000-0000-0000-0000-0000000000b1', (select tx_id from hq.changes
+      where table_name = 'documents' and after->>'space_id' = '00000000-0000-0000-0000-0000000000c2'));
+    raise exception 'FAIL: an undo moved a page back into a space the member left';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 \o

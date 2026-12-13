@@ -198,8 +198,10 @@ create unique index documents_one_current on hq.documents (topic) where status =
 create index documents_tsv on hq.documents using gin (tsv);
 create index documents_date on hq.documents (doc_date) where kind = 'memory';
 
+-- No foreign key to documents, so an undo that removes a document keeps its
+-- history, and undoing that undo brings the page back with every version.
 create table hq.document_versions (
-  document_id  uuid not null references hq.documents(id) on delete cascade,
+  document_id  uuid not null,
   version      integer not null,
   body         text not null,
   sha256       text not null,
@@ -241,6 +243,26 @@ begin
 end $$;
 create trigger documents_keep_version after insert or update on hq.documents
   for each row execute function hq.document_keep_version();
+
+-- A fact's sentence, category, source, entity and space never change after it
+-- is written. The only update is supersede (active to superseded). Turning a
+-- superseded fact active again is left to hq.undo_tx, which runs as the owner.
+create function hq.fact_guard() returns trigger
+  language plpgsql set search_path = pg_catalog, hq as $$
+begin
+  if (new.text, new.category, new.source, new.entity_id, new.space_id)
+     is distinct from (old.text, old.category, old.source, old.entity_id, old.space_id) then
+    raise exception 'fact % cannot be edited in place (rule: a fact that changes is superseded, so its history stays)', old.id
+      using errcode = 'check_violation';
+  end if;
+  if old.status = 'superseded' and new.status = 'active' and current_user in ('hq_writer', 'hq_reader') then
+    raise exception 'fact % is superseded and stays so (rule: write a new fact instead)', old.id
+      using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger facts_guard before update on hq.facts
+  for each row execute function hq.fact_guard();
 
 -- Work that has to wait: something that needs the owner, or needs time.
 -- done_line is the end state a third party could check. Status ends at done
@@ -471,6 +493,30 @@ end $$;
 
 -- ================================================================ undo
 
+-- Whether a transaction's effect still stands. An undone transaction does not
+-- stand. An undo stands when it reverses something that stands, so the chain
+-- edit, undo, undo-of-the-undo leaves the edit standing: walk back through
+-- the undos and count them, and an even count stands.
+create function hq.tx_stands(t bigint) returns boolean
+  language plpgsql stable security definer set search_path = pg_catalog, hq as $$
+declare
+  x     bigint := t;
+  prev  bigint;
+  d     integer := 0;
+begin
+  if exists (select 1 from hq.undone where tx_id = t) then
+    return false;
+  end if;
+  loop
+    select u.tx_id into prev from hq.undone u where u.undone_by_tx = x;
+    exit when prev is null;
+    x := prev;
+    prev := null;
+    d := d + 1;
+  end loop;
+  return d % 2 = 0;
+end $$;
+
 -- Reverses one write transaction, newest change first. It refuses when a later
 -- transaction that still stands changed any of the same rows (undo that one
 -- first), when the transaction was already undone, when the caller is neither
@@ -514,14 +560,18 @@ begin
           using errcode = 'insufficient_privilege';
       end if;
     else
-      sp := coalesce(c.after ->> 'space_id', c.before ->> 'space_id');
-      if c.table_name = 'task_comments' then
-        select t.space_id::text into sp from hq.tasks t where t.id = coalesce(c.after, c.before) ->> 'task_id';
-      end if;
-      if sp is null or not (sp::uuid = any (hq.writable_spaces())) then
-        raise exception 'undoing transaction % changes %/% in a space this grant cannot write', target, c.table_name, c.row_id
-          using errcode = 'insufficient_privilege';
-      end if;
+      -- Both sides count: an undo of a move puts the row back where it was.
+      for sp in
+        select x from unnest(array[c.before ->> 'space_id', c.after ->> 'space_id']) x where x is not null
+        union
+        select t.space_id::text from hq.tasks t
+         where c.table_name = 'task_comments' and t.id = coalesce(c.after, c.before) ->> 'task_id'
+      loop
+        if not (sp::uuid = any (hq.writable_spaces())) then
+          raise exception 'undoing transaction % changes %/% in a space this grant cannot write', target, c.table_name, c.row_id
+            using errcode = 'insufficient_privilege';
+        end if;
+      end loop;
     end if;
   end loop;
 
@@ -531,15 +581,15 @@ begin
     execute format('select 1 from hq.%I where id::text = $1 for update', c.table_name) using c.row_id;
   end loop;
 
-  -- A later transaction blocks the undo unless it was itself undone. The
-  -- undo of a later transaction does not block either, since together they
-  -- left the row as the target transaction wrote it.
+  -- A later transaction blocks the undo while its effect still stands
+  -- (hq.tx_stands). An edit that was undone, together with its undo, leaves
+  -- the row as the target transaction wrote it and does not block.
   select l.tx_id, l.table_name, l.row_id into blocker
     from hq.changes c0 join hq.changes l
       on l.table_name = c0.table_name and l.row_id = c0.row_id and l.id > c0.id and l.tx_id <> target
    where c0.tx_id = target
      and l.tx_id <> txid_current()
-     and not exists (select 1 from hq.undone u where u.tx_id = l.tx_id or u.undone_by_tx = l.tx_id)
+     and hq.tx_stands(l.tx_id)
    order by l.id limit 1;
   if found then
     raise exception 'transaction % changed %/% later; undo it first (rule: undo reverses whole transactions, newest first)',
@@ -568,7 +618,9 @@ begin
          and a.attidentity = '' and a.attname not in ('id', 'version');
       execute format('update hq.%I t set %s %s from jsonb_populate_record(null::hq.%I, $1) r where t.id::text = $2',
                      c.table_name, cols,
-                     case when c.table_name = 'documents' then ', version = t.version + 1' else '' end,
+                     case when c.table_name = 'documents'
+                          then ', version = t.version + case when (r.body, r.status) is distinct from (t.body, t.status) then 1 else 0 end'
+                          else '' end,
                      c.table_name)
         using c.before, c.row_id;
     end if;
@@ -578,15 +630,24 @@ begin
   return n;
 end $$;
 
--- Every row changed since a point in the op log, for an incremental export.
--- The export re-reads each row named here, writes the ones that exist and
--- drops the ones an undo removed. Owner and service grants only, and it
--- returns table names and ids, never contents. The journal is left out.
-create function hq.changed_rows(after_change bigint)
-  returns table (change_id bigint, table_name text, row_id text, op text)
+-- The incremental export's feed. In one repeatable-read transaction the
+-- export calls hq.export_upto() and hq.changed_rows(<the last run's upto>,
+-- <this run's upto>), reads the rows, and stores this run's upto when its
+-- commit lands. The window is by transaction id below the snapshot's xmin, so
+-- a transaction still open when a run starts is picked up by a later run
+-- instead of slipping behind the cursor. The export re-reads each row named,
+-- writes the ones that exist and drops the ones an undo removed. Owner and
+-- service grants only, ids and table names only, and the journal is left out.
+create function hq.export_upto() returns bigint
+  language sql stable as $$ select txid_snapshot_xmin(txid_current_snapshot()) $$;
+
+create function hq.changed_rows(from_xmin bigint, upto bigint)
+  returns table (tx_id bigint, table_name text, row_id text, op text)
   language sql stable security definer set search_path = pg_catalog, hq as $$
-    select c.id, c.table_name, c.row_id, c.op from hq.changes c
-     where c.id > after_change and c.table_name <> 'journal_entries'
+    select c.tx_id, c.table_name, c.row_id, c.op
+      from hq.changes c
+     where c.tx_id >= from_xmin and c.tx_id < least(upto, txid_snapshot_xmin(txid_current_snapshot()))
+       and c.table_name <> 'journal_entries'
        and exists (select 1 from hq.ctx(hq.grant_id()) x where x.kind in ('owner', 'service') and 'read' = any(x.scopes))
      order by c.id
   $$;
@@ -688,4 +749,4 @@ grant execute on function hq.grant_id(), hq.tx_grant(), hq.readable_spaces(), hq
   hq.is_owner(), hq.can_read_journal(), hq.can_write_journal() to hq_reader, hq_writer;
 grant execute on function hq.ctx(uuid) to hq_reader, hq_writer, hq_auth;
 grant execute on function hq.begin_write(uuid, text), hq.undo_tx(bigint) to hq_writer;
-grant execute on function hq.changed_rows(bigint) to hq_reader;
+grant execute on function hq.export_upto(), hq.changed_rows(bigint, bigint) to hq_reader;

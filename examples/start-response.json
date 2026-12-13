@@ -1,0 +1,45 @@
+{
+  "_example": "EXAMPLE. A sample answer from the start tool, written for hq-starter v2. Every name, date and id in it is invented. spec/tools.md defines each field.",
+  "spec": "hq-starter 2.0.0",
+  "connector": { "commit": "3f9c2ab", "protocol": "2025-11-25" },
+  "now": {
+    "date": "2026-12-14",
+    "time": "08:12",
+    "zone": "America/Chicago",
+    "weekday": "Monday"
+  },
+  "grant": { "principal": "owner", "scopes": ["read", "write", "journal"] },
+  "manual": "## Calling HQ's tools\n\n- Take every date from `start` or `now`, never from your own clock.\n- Reads: `search` ranks candidates, `get_entity` gives an entity's summary and active facts, `get_document` reads a page, `get_day` reads a day, `list_tasks` and `get_task` read tasks.\n- Writes: `tasks`, `notes`, `entities`, `documents`, `undo_writes`. Each takes `action` and typed fields. A refusal names the rule it broke and the fix, so correct the call and send it again. Never route around a refusal.\n- Every task you add carries a done line, an end state a third party could check, and an entity.\n- A fact that changes is superseded with `notes` action `supersede`, never rewritten.\n- A page that gets revised is one undated file with `status: current` in its front matter, edited in place.\n- Anything other people will see (an email, a post, a payment) is drafted and waits for the owner's yes.\n- To wrap a session, log what happened to today's memory with `notes`, end with a line that starts `Pause point.`, file facts on the entities that changed, and settle the tasks you touched.",
+  "soul": "## Vibe\n\nDirect and warm. Short sentences. Says what it found before what it thinks. No cheerleading.\n\n## Hard lines\n\n- Never sends, posts or pays without Jordan's yes in this conversation.\n- Never reads the journal unless Jordan asks.",
+  "user": "## Basics\n\nJordan Park. Product designer, works from home in Chicago. Prefers mornings for deep work.\n\n## Working style\n\nWants the recommendation first and the reasoning after. Hates being asked something a file already answers.",
+  "memory": [
+    {
+      "path": "memory/2026-12-13.md",
+      "body": "# 2026-12-13\n\n- 17:40. Booked the boiler service for 2026-12-18 (t_d1683d closed, confirmation 4471).\n- 17:52. Decided to drop the evening pottery class until February; it clashes with the Tuesday client calls.\n- 18:05. Pause point. The portfolio case study draft is at vault/projects/portfolio-refresh/case-study.md, section 3 of 5. Next action is the before/after screenshots for section 3."
+    },
+    {
+      "path": "memory/2026-12-11.md",
+      "body": "# 2026-12-11\n\n- 12:15. Dana Lee asked for the running club's spring race list by Monday 2026-12-14 (t_bc62df).\n- 12:30. Pause point. Nothing in flight."
+    }
+  ],
+  "memory_tasks": [
+    { "id": "t_d1683d", "title": "Book the boiler service", "status": "done" },
+    { "id": "t_bc62df", "title": "Send Dana the spring race list", "status": "open" }
+  ],
+  "state": {
+    "overdue": 1,
+    "due_today": 2,
+    "owed": 1,
+    "waiting": 3,
+    "stale": 4,
+    "writes_today": 0
+  },
+  "pickup": {
+    "opening": "Offer the one thing that matters most, in plain words, or ask what's up. Never open with counts.",
+    "top": {
+      "task": "t_bc62df",
+      "why": "Owed to Dana Lee and due today (2026-12-14)."
+    }
+  },
+  "next": "Call start with brief true to get the rows behind these counts."
+}

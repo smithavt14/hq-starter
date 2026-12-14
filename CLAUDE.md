@@ -1,9 +1,9 @@
 # CLAUDE.md
 
-This repo contains instructions for building the reader's own **HQ**, a file-based memory system and companion for a coding agent.
+This repo holds the playbook for building a reader's own cloud **HQ**, a Postgres store behind a remote MCP connector, deployed on the reader's accounts.
 
-If the user asks you to set up their HQ (for example, "read AGENTS.md and set up my HQ"), read **[AGENTS.md](AGENTS.md)** and follow it start to finish. That file is the complete bootstrap procedure.
+If the user asks you to build or set up their HQ, read **[AGENTS.md](AGENTS.md)** and follow it stage by stage. It points you to `spec/`, `examples/` and `gotchas.md` as it goes.
 
-Part of the bootstrap copies real files across: Step 5b fetches `scripts/hq.mjs`, `scripts/test.mjs`, and both scripts in `templates/hooks/` into the new HQ, where they become `scripts/` and `hooks/`.
+This repo is the instructions, not the HQ. You build the user's connector in a new private repository of theirs, never in this one. The files in `examples/` are examples to adapt, and the spec wins where they differ.
 
-Note: this repo is the *instructions*, not the HQ itself. You are building the user's HQ somewhere else, `~/hq` by default, per AGENTS.md. Don't turn this repo into their HQ.
+The local, file-based version 1 lives at the `v1.0.0` tag. If the user wants that instead, fetch `AGENTS.md` from `https://raw.githubusercontent.com/smithavt14/hq-starter/v1.0.0/AGENTS.md` and follow it.

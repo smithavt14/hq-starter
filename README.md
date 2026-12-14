@@ -1,101 +1,92 @@
 # HQ
 
-HQ is a personal memory system for AI agents. Version 2 is a playbook you hand your own agent, and the agent builds you a cloud HQ. A cloud HQ is a Postgres database behind a remote MCP connector, deployed on your own accounts. Every client you use (Claude Code, claude.ai on the web, desktop and phone, other agents and scheduled jobs) reads and writes it through the same tools, so a question you ask on your phone is answered from what you decided on your laptop yesterday.
+HQ gives your AI assistant a memory that lives on your own accounts. When Claude writes something down in one app, every other app you use can read it, on any device, next week and next month.
 
-This repository holds the playbook, the default spec, a few short examples and the gotchas from building one. Your agent builds every part on accounts you create and own, and you run it.
+To get HQ, you hand this repository (a project folder on GitHub) to Claude Code, and it builds your HQ on accounts you create and own. Claude Code is the version of Claude that can run programs on your computer. For personal use, every part of HQ runs on a free plan.
 
-**Looking for the local, file-based HQ?** That is version 1, a folder of markdown and JSON files in a git repo with a small command-line tool. It still works and is the simpler choice if you only use one agent on one machine. Get it at the [v1.0.0 tag](https://github.com/smithavt14/hq-starter/tree/v1.0.0).
+## A day with it
 
-## Contents
+In the morning, at your laptop, you tell Claude that you've decided to push the product launch to March because the supplier slipped. Claude writes the decision down, with the reason.
 
-1. [Why a store behind a connector](#why-a-store-behind-a-connector)
-2. [Quick start](#quick-start)
-3. [What it costs](#what-it-costs)
-4. [How it works](#how-it-works)
-5. [What is in this repository](#what-is-in-this-repository)
-6. [Honest caveats](#honest-caveats)
+At lunch, on your phone, you ask "What's on my plate this week?" The answer already knows the launch moved, and why.
 
-## Why a store behind a connector
+In the evening, Claude files a task under the wrong project. You say "undo that," and it's gone.
 
-A file-based HQ works well while every session runs on the machine that holds the files. It stops working the moment you use a second client. The claude.ai apps cannot read a folder on your laptop, a scheduled job in the cloud has no checkout, and two sessions writing the same file need a sync step that eventually conflicts. The v1 HQ handled this with git, hooks and discipline, and the discipline is where it broke. An audit found five operating rules being broken at once, each one a sentence in a manual that every session had to remember.
+Every app reads and writes the same memory, and any change can be taken back.
 
-A store behind a connector changes three things.
+## How it differs from Claude's own memory
 
-- **Every client gets the same memory.** The connector is a URL. Claude Code, claude.ai, the phone app and a scheduled routine all sign in to it and call the same tools, so every client reads and writes one copy of the truth.
-- **Rules hold everywhere.** The connector and the database enforce the rules, so a session that never read the manual still cannot add a task without a finish line, delete a fact, or overwrite a page someone else just edited. When a write breaks a rule, the refusal says which rule and how to fix the call.
-- **Every write can be undone.** Each write is recorded with who made it and the full before and after of every row, and `undo_writes` reverses it. That is what makes it safe to let agents write freely.
+Claude's built-in memory and Projects live inside Claude's own apps. HQ is a database of yours that you can read, export and undo. It holds tasks with due dates, people, projects and decisions with their reasons, and it follows rules you set. The same connector also reaches Claude Code, scheduled jobs such as the backup, and other assistants that support custom connectors.
 
-The cost is that you now run a small web service. The playbook keeps that small, with one database, one serverless app, free tiers to start, and migrations that only run from CI.
+## What you get
 
-## Quick start
+- **One memory for all your Claude apps.** Claude Code on your computer and claude.ai on the web, the desktop app and your phone all read and write the same place. Scheduled jobs, such as the hourly backup, use it too.
+- **Claude writes things down as you go.** At the start of every conversation, HQ gives Claude a short set of instructions, and they tell it to save decisions, facts and tasks as they come up. You can also say "remember this" at any time, and "wrap up" at the end of a conversation saves where you got to.
+- **A memory that keeps its own rules.** A task always says what "done" looks like. A fact is replaced rather than deleted, so its history stays. When two apps edit the same page at once, HQ makes the second one read the latest version first. When an app breaks a rule, HQ refuses the change and says how to fix it.
+- **Every change can be undone.** HQ records who changed what and exactly how, so you can ask Claude to undo a wrong change.
+- **Your data stays on your accounts.** The database, the connector and the backups all run on accounts in your name. Every hour, a copy goes to a private GitHub repository of yours.
 
-You need an AI coding agent that can run commands and open a browser for sign-ins, such as Claude Code. You will create accounts with a database host (Supabase by default), a serverless host (Vercel by default), GitHub, and Google or GitHub for sign-in. The agent does the rest and tells you when it needs your hands.
+![Your AI apps sign in to your connector, which is the one door to your memory. The memory is backed up every hour to a private GitHub repository. Each part runs on an account of yours.](docs/images/how-it-fits.svg)
 
-1. Open Claude Code (or your agent) in an empty folder where it may create a new project.
-2. Paste this prompt.
+The connector in the picture is a small web service of yours that sits between your apps and your memory. It checks who is asking and whether a change follows the rules. Only you can sign in, unless you later invite someone to share a project.
+
+## Is it for you?
+
+It is a good fit if you use Claude in more than one place (say, Claude Code at your desk and the Claude app on your phone) and you're tired of repeating yourself.
+
+You will need these.
+
+- **A paid Claude plan.** Claude Code needs Pro or higher (see [Claude's pricing](https://claude.com/pricing)), and it runs on a Mac, Windows or Linux computer.
+- **A few minutes at a time.** During the build, the agent stops now and then for you to create a free account or approve a sign-in.
+- **Some comfort with letting Claude Code run commands on your computer.** You don't need to read or write code yourself. If you have never used Claude Code, a technical friend beside you for the first hour helps.
+
+Other assistants can use HQ if they let you add a custom MCP connector, which is the kind of connector HQ is. ChatGPT offers this on some plans. This playbook has only been built and tested with Claude, so check your assistant's current help pages before you count on it.
+
+You run HQ yourself, on your own accounts, and it comes as is, without support. If you only use Claude Code on one computer, the simpler [version 1](https://github.com/smithavt14/hq-starter/tree/v1.0.0) keeps your memory in a folder of files on that computer.
+
+## How to set it up
+
+1. Open Claude Code in an empty folder.
+2. Paste in this prompt. It is written for the agent, so you don't need to understand every word of it.
 
    > Build me a cloud HQ, a Postgres store behind a remote MCP connector, deployed on my own accounts, that all my AI clients read and write through tools. The playbook is the repo at https://github.com/smithavt14/hq-starter. Fetch and read https://raw.githubusercontent.com/smithavt14/hq-starter/main/AGENTS.md and follow it stage by stage, reading spec/, examples/ and gotchas.md from the same repo as it says. Interview me first, ask me only for what needs my hands or my decision, never ask me to paste a secret into this chat, and run each stage's check before moving on.
 
-3. Answer the interview. It is short and covers your name, what you are working on, which clients you use, whether you want a private journal, and the defaults for hosting and cost.
-4. Create the accounts the agent asks for, at the pages it names, and approve the sign-ins.
-5. When it finishes, it hands you a build log, `BUILD.md`, in your new connector repository. Open a fresh conversation in claude.ai and ask "What is on my plate today?"
+3. Answer the agent's questions. It asks what to call you, what you're working on, which Claude apps you use, and whether you want a private journal.
+4. Create the accounts it asks for and approve the sign-ins. It tells you exactly which page to open each time.
+5. When it's done, open a new conversation in claude.ai and ask "What's on my plate today?"
 
-The build runs in stages, each ending in a check the agent runs itself, and the build log lets the agent stop and resume across sessions.
+The agent does the rest, and it runs a test at the end of each stage before it moves on. Its part of the build is long and can run over more than one sitting. It keeps a log of where it got to, so if it stops partway, or your computer restarts, you open Claude Code in the same folder and ask it to carry on. [What you will be asked](docs/what-you-will-be-asked.md) lists every point where it needs you, so you know each ask before it comes.
 
 ## What it costs
 
-Prices were read from the providers' pages on 2026-12-13. Check them before you rely on them.
+| Part | What it does | Free plan | When you would pay |
+|---|---|---|---|
+| Claude | Your assistant | | A paid plan, which Claude Code needs |
+| Supabase | Holds your memory | Free up to 500 MB of data and 1 GB of files | $25 a month, if you store many files or want Supabase's own daily backups |
+| Vercel | Runs your connector | Free for personal, non-commercial use | $20 a month, if you use HQ for your business |
+| GitHub | Holds the code and your hourly backup | Free | |
+| Google or GitHub sign-in | Checks it's you | Free | |
 
-| Part | Free tier | Paid tier, when you need it |
-|---|---|---|
-| Supabase (Postgres, pgvector, embeddings, file storage) | 500 MB database, 1 GB files, 5 GB egress a month. Backups are not included, and a project with no activity for a week is paused | Pro at $25 a month adds 8 GB of disk, 250 GB egress and daily backups kept 7 days |
-| Vercel (the connector) | Hobby is free for personal, non-commercial use. Scheduled jobs run at most once a day | Pro at $20 a month allows schedules down to once a minute |
-| Google or GitHub sign-in | Free | |
-| GitHub (code, CI, the backup export) | Free private repositories, within the monthly Actions minutes | |
-| Embeddings | Supabase's built-in gte-small model runs inside its Edge Functions, covered by the free invocations | |
+For personal use, a memory made of text stays on the free plans for a long time. Vercel's free plan excludes commercial use, so if HQ supports your business, plan on Vercel's $20 a month from the start.
 
-A text-only HQ for one person fits the free tiers. File uploads and the wish for host-side backups are what usually push it to a paid database plan. On the free plan the hourly export to a private repository is your backup, and the playbook builds it either way.
+The free database plan has two limits worth knowing. It has no backups of its own, so the hourly copy to GitHub is your backup. Supabase also pauses a free project after a week with no use. Daily use keeps it awake, and if it does pause, your apps get an error until you press restore in Supabase's dashboard.
 
-## How it works
+Prices were read from the providers' pages on 2026-12-13, so check them before you rely on them.
 
-```
- Claude Code     claude.ai (web, desktop, phone)     other agents     scheduled jobs
-      \                     |                            |                /
-       \____________________|____________________________|_______________/
-                                        |
-                          OAuth 2.1 sign-in, one grant each
-                                        |
-                        the connector (MCP over Streamable HTTP)
-                start, reads, writes with refusals, search, undo_writes
-                                        |
-                  Postgres: tables, row-level security, the op log
-                                        |
-                  hourly export to a private git repository (backup)
-```
+## Good to know
 
-- **Sign-in.** The connector is its own OAuth 2.1 server. A client registers itself, you sign in with Google or GitHub, and only invited addresses get in. Each client gets its own grant with its own scopes (`read`, `write`, and optionally `journal`), and every call is recorded against it.
-- **`start`.** Every conversation begins with `start`, which returns today's date in your time zone, the short rules for calling the tools, your profile, the agent's voice, the last three days of memory and counts of what is due and owed. A client that skips it gets it anyway on its first tool call.
-- **Four kinds of memory.** Entities and facts are what is true about the people, projects and areas in your life. Daily memory is the timeline. Documents hold plans, strategy pages, transcripts and the manual itself, with every version kept. Tasks hold work that waits on you or on time, each with a done line a third party could check.
-- **Writes with rules.** Each record kind has one tool with an `action`. Every rule that can live in the database does (every task has a done line, and content is never deleted). The rest live in the connector. A refusal names the rule and the fix, so the agent corrects its call.
-- **The op log and undo.** A trigger records the before and after of every changed row with the grant and tool that changed it. `undo_writes` reverses whole transactions, newest first, and refuses when a later change would be lost.
-- **Search.** Full-text search and vector search run together and are blended by rank, with the current version of a living page ranked above its drafts.
-- **Skills.** Recurring routines (a session wrap, a morning brief) are skills that do their work through the connector's tools, so they behave the same in every client.
+- **It is new.** The HQ this playbook comes from has run every day only since late November 2026, so expect rough edges. AI apps and hosting services also change fast, so check the dates on prices and limits.
+- **You run a small web service.** After setup, the jobs you might have are replacing a password if one ever leaks, moving to a paid plan if you outgrow a free one, and approving a sign-in when you add a new app.
+- **The hosts can see your data.** Your memory sits with Supabase and Vercel under your accounts, protected by sign-in and the database's own access rules. Treat those companies as able to read it. If your contracts limit where client information may go, check them before you put client details in. The optional journal is encrypted before it reaches the database, so the database holds only a sealed copy.
+- **It has opinions.** HQ files your world into projects, ongoing areas of your life, reference material and an archive. It gives every task a finish line, and it drafts every email or post for your yes before anything goes out. If you want different rules, copy this repository into your own GitHub account (a "fork") and change them.
 
-## What is in this repository
+## For developers
 
-| Path | For |
+[How it works](docs/how-it-works.md) explains the design in technical terms (OAuth 2.1, MCP over Streamable HTTP, row-level security, the change log behind undo, blended search). The rest of the repository is written for the agent that does the build.
+
+| Path | What it is |
 |---|---|
-| [AGENTS.md](AGENTS.md) | The build, in thirteen stages, each with a check. Your agent follows it |
-| [spec/](spec/README.md) | The default spec: data model, tool contract, access, write rules, op log and undo, search, operations. It marks which parts are core and which are optional layers |
-| [examples/](examples/README.md) | Short example files written for this repo: the SQL schema with a check script, one tool handler in TypeScript, a sample `start` answer, a sample session-wrap skill |
-| [gotchas.md](gotchas.md) | What went wrong while building the HQ this repo distills, why, and the rule that came out of each |
-
-The examples are deliberately partial. Your agent builds the connector from the spec, and the examples show the parts that are easiest to get wrong.
-
-## Honest caveats
-
-- This is a personal tool, written down for anyone who wants one. It comes as is, without support or a roadmap.
-- **It distills one cloud HQ that has run every day since late November 2026.** The lessons are current as of December 2026, and the platforms move fast. Check the dates on prices, limits and client behaviour.
-- You run a web service on your own accounts. That means watching usage now and then, rotating a secret if one leaks, and upgrading a plan when you outgrow a free tier.
-- Your data sits with the hosts you choose. The connector seals the optional journal so the database never holds its plaintext, and sign-in, row-level security and the hosts' own security protect everything else. Treat the hosts as able to read it.
-- The playbook is opinionated (PARA entities, done lines on tasks, supersede instead of delete, drafts before anything external). Fork it and change the spec if you want something else. The connector enforces whatever rules you write into it.
+| [AGENTS.md](AGENTS.md) | The build order, stage by stage, each with a check the agent runs |
+| [spec/](spec/README.md) | The rules the build follows, covering the data model, the tools, access, write rules, undo, search and operations |
+| [examples/](examples/README.md) | Short, working examples of the parts easiest to get wrong |
+| [gotchas.md](gotchas.md) | What went wrong building the original, and the rule that came out of each mistake |
